@@ -1,5 +1,6 @@
 package mod.acgaming.vmfixes.mixin;
 
+import net.minecraft.block.Block;
 import net.minecraft.block.material.MapColor;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.Minecraft;
@@ -7,11 +8,14 @@ import net.minecraft.client.renderer.BlockRendererDispatcher;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.block.model.IBakedModel;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.init.Biomes;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.EnumBlockRenderType;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.IBlockAccess;
 import net.minecraft.world.World;
+import net.minecraft.world.biome.Biome;
 
 import com.mamiyaotaru.voxelmap.ColorManager;
 import com.mamiyaotaru.voxelmap.util.GLUtils;
@@ -20,6 +24,9 @@ import com.mamiyaotaru.voxelmap.util.MutableBlockPos;
 import java.awt.*;
 import java.awt.image.BufferedImage;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import mod.acgaming.vmfixes.util.FakeTintAccess;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
@@ -41,10 +48,56 @@ public abstract class ColorManagerMixin
         ci.cancel();
     }
 
+    // Biome tints of non-vanilla blocks, keyed by block state ID and biome ID. -1 means "no tint".
+    @Unique
+    private final Map<Long, Integer> vmfixes$fakeTintCache = new ConcurrentHashMap<>();
+
+    /**
+     * VoxelMap works out the biome tint of a block in an unloaded chunk by temporarily placing it into a real chunk
+     * next to the player and swapping that chunk's biomes, from its own thread. That is unsafe with modded blocks,
+     * so instead the block's color handler is asked through a read-only fake world, and the answer is remembered.
+     */
     @Inject(method = "tintFromFakePlacedBlock", at = @At(value = "HEAD"), cancellable = true, remap = false)
     public void vmfTintFromFakePlacedBlock(IBlockState blockState, MutableBlockPos loopBlockPos, byte biomeID, CallbackInfoReturnable<Integer> cir)
     {
-        cir.setReturnValue(-1);
+        if (blockState == null || blockState.getBlock() == null || this.game.world == null)
+        {
+            cir.setReturnValue(-1);
+            return;
+        }
+        int biome = biomeID & 255;
+        long key = ((long) Block.getStateId(blockState) << 8) | biome;
+        Integer cached = this.vmfixes$fakeTintCache.get(key);
+        if (cached == null)
+        {
+            cached = vmfixes$tintFromFakeWorld(blockState, biome);
+            this.vmfixes$fakeTintCache.put(key, cached);
+        }
+        cir.setReturnValue(cached);
+    }
+
+    @Unique
+    private int vmfixes$tintFromFakeWorld(IBlockState blockState, int biomeID)
+    {
+        try
+        {
+            Biome biome = Biome.getBiome(biomeID);
+            if (biome == null) biome = Biomes.FOREST;
+            IBlockAccess fakeWorld = new FakeTintAccess(blockState, biome, this.game.world.getWorldType());
+            // Tint index 1 matches what VoxelMap itself asks for in loaded chunks
+            return this.game.getBlockColors().colorMultiplier(blockState, fakeWorld, new BlockPos(0, 64, 0), 1) | 0xFF000000;
+        }
+        catch (Throwable t)
+        {
+            // Color handlers that need a real world end up here and stay untinted, as before
+            return -1;
+        }
+    }
+
+    @Inject(method = "loadColors", at = @At(value = "HEAD"), remap = false)
+    public void vmfLoadColors(CallbackInfo ci)
+    {
+        this.vmfixes$fakeTintCache.clear();
     }
 
     @Inject(method = "loadTexturePackTerrainImage", at = @At(value = "HEAD"), cancellable = true, remap = false)

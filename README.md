@@ -6,6 +6,7 @@ The following aspects are changed:
 * Performance optimizations (more memory-friendly texture lookup)
 * Enhanced compatibility for modded environments (safer fetching of tile entities)
 * Configurable blacklisted tile entities and blocks (until version 1.0.6)
+* Biome tints for modded blocks in unloaded chunks, without placing blocks in real chunks (this fork, 1.1.3.1)
 * Mod support for [Tomb Many Graves 2](https://www.curseforge.com/minecraft/mc-mods/tomb-many-graves-2)
 
 Requires [VoxelMap](https://www.curseforge.com/minecraft/mc-mods/voxelmap) and [MixinBooter](https://www.curseforge.com/minecraft/mc-mods/mixin-booter).
